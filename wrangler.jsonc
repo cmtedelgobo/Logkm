@@ -5,5 +5,8 @@
   "assets": { "directory": "./public", "binding": "ASSETS" },
   "d1_databases": [
     { "binding": "DB", "database_name": "logkm", "database_id": "f27c618c-1487-4e1e-850d-6de71a84553a" }
+  ],
+  "r2_buckets": [
+    { "binding": "FOTOS", "bucket_name": "logkm-fotos" }
   ]
 }

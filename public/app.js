@@ -5,7 +5,7 @@ let eu = null;
 let empresaSel = null; // ADM: empresa em que está trabalhando
 
 const SISTEMAS = { proprio: 'LogKm', agrovelix: 'AgroVelix', logbio: 'LogBio+' };
-const PERFIS = { adm: 'ADM', gestor: 'Gestor', financeiro: 'Financeiro', colaborador: 'Motorista' };
+const PERFIS = { adm: 'ADM', master: 'Master', gestor: 'Gestor', financeiro: 'Financeiro', colaborador: 'Prestador' };
 const STATUS = {
   andamento: ['Em andamento', 'info'],
   pendente: ['Pagamento pendente', 'alerta'],
@@ -321,9 +321,9 @@ function telaSetup() {
     <label>Nome da empresa</label><input name="empresa" required>
     <label>Plano</label>
     <select name="plano">
-      <option value="basico">Básico · 1 gestor + 5 motoristas</option>
-      <option value="pro">Pro · 2 gestores + 15 motoristas</option>
-      <option value="ultimate">Ultimate · 5 gestores + 100 motoristas</option>
+      <option value="basico">Básico · 1 gestor + 5 prestadores</option>
+      <option value="pro">Pro · 2 gestores + 15 prestadores</option>
+      <option value="ultimate">Ultimate · 5 gestores + 100 prestadores</option>
     </select>
     <label>Seu nome</label><input name="nome" required>
     <label>Login</label><input name="login" required autocapitalize="off" autocomplete="username">
@@ -662,10 +662,11 @@ async function abaVeiculos() {
 // =====================================================
 let abaPainel = null;
 const pode = {
-  fechar: () => ['gestor', 'adm'].includes(eu.perfil),
-  pagar: () => ['financeiro', 'adm'].includes(eu.perfil),
-  usuarios: () => ['gestor', 'adm'].includes(eu.perfil),
-  cancelarViagem: () => ['gestor', 'adm'].includes(eu.perfil),
+  fechar: () => ['master', 'gestor', 'adm'].includes(eu.perfil),
+  pagar: () => ['master', 'financeiro', 'adm'].includes(eu.perfil),
+  usuarios: () => ['master', 'gestor', 'adm'].includes(eu.perfil),
+  cancelarViagem: () => ['master', 'gestor', 'adm'].includes(eu.perfil),
+  mudarPerfil: () => ['master', 'adm'].includes(eu.perfil),
 };
 
 function telaPainel() {
@@ -885,7 +886,7 @@ async function carregarFechamentos() {
       <div><small>Fechamentos</small><b>${fs.length}</b></div>
     </div>
     ${fs.length ? `<div class="rolar"><table class="tabela">
-      <thead><tr><th>Nº</th><th>Motorista</th><th>Período</th><th class="num">Viagens</th><th class="num">Km</th><th class="num">Valor</th><th>Status</th><th></th></tr></thead>
+      <thead><tr><th>Nº</th><th>Usuário</th><th>Período</th><th class="num">Viagens</th><th class="num">Km</th><th class="num">Valor</th><th>Status</th><th></th></tr></thead>
       <tbody>${fs.map(f => `
         <tr>
           <td><b>${f.numero}</b></td>
@@ -969,7 +970,7 @@ async function abaUsuarios() {
   alvo.innerHTML = `
   ${gerencia.length ? `
   <form class="cartao" id="fNovo">
-    <h2>Novo usuário</h2>
+    <h2>${gerencia.length > 1 ? 'Novo usuário' : 'Novo prestador'}</h2>
     <p class="sub">Ele entra com este login e esta senha provisória e, no primeiro acesso, cria a própria senha.</p>
     <div class="grade">
       ${gerencia.length > 1 ? `<div><label>Perfil</label><select name="perfil" id="selPerfil">
@@ -991,7 +992,7 @@ async function abaUsuarios() {
   <div class="cartao">
     <div class="linha-topo">
       <h2>Usuários</h2>
-      <div class="contador"><b>${ativosMot}</b> de <b>${dados.limites.colaboradores}</b> motoristas ativos · <b>${ativosGes}</b> de <b>${dados.limites.gestores}</b> gestores</div>
+      <div class="contador"><b>${ativosMot}</b> de <b>${dados.limites.colaboradores}</b> prestadores ativos${eu.perfil !== 'gestor' ? ` · <b>${ativosGes}</b> de <b>${dados.limites.gestores}</b> gestores` : ''}</div>
     </div>
     ${dados.usuarios.length ? `<div class="rolar"><table class="tabela">
       <thead><tr><th>Nome</th><th>Login</th><th>Perfil</th><th>Cidade</th><th>Situação</th><th>Último acesso</th><th></th></tr></thead>
@@ -1009,7 +1010,8 @@ async function abaUsuarios() {
           <td>${gerencia.includes(c.perfil) ? `<div class="acoes">
             <button class="btn cinza peq" data-editar="${c.id}">Editar</button>
             <button class="btn cinza peq" data-senha="${c.id}">Nova senha</button>
-            ${c.id !== eu.id ? `<button class="btn ${c.ativo ? 'vermelho' : 'verde'} peq" data-ativo="${c.id}" data-valor="${c.ativo ? 0 : 1}">${c.ativo ? 'Desativar' : 'Ativar'}</button>` : ''}
+            ${c.id !== eu.id ? `<button class="btn ${c.ativo ? 'cinza' : 'verde'} peq" data-ativo="${c.id}" data-valor="${c.ativo ? 0 : 1}">${c.ativo ? 'Desativar' : 'Ativar'}</button>
+            <button class="btn vermelho peq" data-excluir="${c.id}">Excluir</button>` : ''}
           </div>` : ''}</td>
         </tr>`).join('')}</tbody></table></div>` : '<div class="vazio">Ninguém cadastrado ainda.</div>'}
   </div>`;
@@ -1029,6 +1031,12 @@ async function abaUsuarios() {
     try { await api(`/usuarios/${c.id}`, { method: 'PUT', body: { ativo: ativar } }); aviso(ativar ? 'Ativado.' : 'Desativado.'); abaUsuarios(); }
     catch (e) { aviso(e.message, true); }
   });
+  alvo.querySelectorAll('[data-excluir]').forEach(b => b.onclick = async () => {
+    const c = porId(b.dataset.excluir);
+    if (!confirm(`Excluir ${c.nome} (${c.login})?\n\nSe ele já tiver viagens, o histórico e os fechamentos continuam guardados, mas ele some da lista e não consegue mais entrar.`)) return;
+    try { await api(`/usuarios/${c.id}`, { method: 'DELETE' }); aviso('Usuário excluído.'); abaUsuarios(); }
+    catch (e) { aviso(e.message, true); }
+  });
   alvo.querySelectorAll('[data-senha]').forEach(b => b.onclick = () => {
     const c = porId(b.dataset.senha);
     modal(`<h2>Nova senha provisória</h2>
@@ -1040,6 +1048,7 @@ async function abaUsuarios() {
     const c = porId(b.dataset.editar);
     modal(`<h2>Editar ${PERFIS[c.perfil].toLowerCase()}</h2>
       <p class="sub">Login: <b>${esc(c.login)}</b> (não muda)</p>
+      ${pode.mudarPerfil() && c.id !== eu.id ? `<label>Perfil</label><select name="perfil">${gerencia.map(p => `<option value="${p}" ${p === c.perfil ? 'selected' : ''}>${PERFIS[p]}</option>`).join('')}</select>` : ''}
       <label>Nome completo</label><input name="nome" required value="${esc(c.nome)}">
       <label>Cargo / função</label><input name="cargo" value="${esc(c.cargo || '')}">
       <label>Telefone</label><input name="telefone" value="${esc(c.telefone || '')}">

@@ -7,7 +7,12 @@ const PLANOS = {
   ultimate: { colaboradores: 100, gestores: 5 },
 };
 const SISTEMAS = ['proprio', 'agrovelix', 'logbio'];
-const VIAJANTES = ['colaborador', 'gestor', 'financeiro'];
+const VIAJANTES = ['colaborador', 'gestor', 'financeiro', 'master'];
+const GESTAO = ['master', 'gestor', 'adm'];          // gera fechamentos, cancela viagens
+const PAGAMENTO = ['master', 'financeiro', 'adm'];   // marca pago
+const PAINEL = ['master', 'gestor', 'financeiro', 'adm'];
+// quem enxerga o usuário MASTER
+const veMaster = perfil => perfil === 'master' || perfil === 'adm';
 const DIAS_SESSAO = 30;
 const COOKIE = 'sk_sessao';
 const FUSO = '-3 hours'; // horário de Brasília
@@ -122,14 +127,16 @@ async function planoDaEmpresa(DB, empresaId) {
 
 // quais perfis cada um pode ver/gerenciar
 function perfisVisiveis(perfil) {
-  if (perfil === 'adm') return ['gestor', 'financeiro', 'colaborador'];
-  if (perfil === 'financeiro') return ['gestor', 'colaborador'];
+  if (perfil === 'adm') return ['master', 'gestor', 'financeiro', 'colaborador'];
+  if (perfil === 'master') return ['master', 'gestor', 'financeiro', 'colaborador'];
   if (perfil === 'gestor') return ['gestor', 'financeiro', 'colaborador'];
+  if (perfil === 'financeiro') return ['gestor', 'financeiro', 'colaborador'];
   return [];
 }
 function perfisGerenciaveis(perfil) {
-  if (perfil === 'adm') return ['gestor', 'financeiro', 'colaborador'];
-  if (perfil === 'gestor') return ['gestor', 'financeiro', 'colaborador'];
+  if (perfil === 'adm') return ['master', 'gestor', 'financeiro', 'colaborador'];
+  if (perfil === 'master') return ['gestor', 'financeiro', 'colaborador'];
+  if (perfil === 'gestor') return ['colaborador'];
   return [];
 }
 
@@ -197,7 +204,7 @@ async function rotear(method, path, request, env) {
     const e = await DB.prepare('INSERT INTO empresas (nome, plano) VALUES (?, ?) RETURNING id').bind(empresa, plano).first();
     const { hash, salt } = await hashSenha(d.senha);
     const u = await DB.prepare(`INSERT INTO usuarios (empresa_id, nome, login, senha_hash, senha_salt, perfil)
-      VALUES (?, ?, ?, ?, ?, 'gestor') RETURNING id`).bind(e.id, nome, login, hash, salt).first();
+      VALUES (?, ?, ?, ?, ?, 'master') RETURNING id`).bind(e.id, nome, login, hash, salt).first();
     return json({ ok: true }, 200, { 'set-cookie': await criarSessao(DB, u.id) });
   }
 
@@ -245,7 +252,7 @@ async function rotear(method, path, request, env) {
     const r = await DB.prepare(`
       SELECT e.*,
         (SELECT COUNT(*) FROM usuarios u WHERE u.empresa_id = e.id AND u.perfil = 'colaborador' AND u.ativo = 1) AS colaboradores,
-        (SELECT COUNT(*) FROM usuarios u WHERE u.empresa_id = e.id AND u.perfil = 'gestor' AND u.ativo = 1) AS gestores,
+        (SELECT COUNT(*) FROM usuarios u WHERE u.empresa_id = e.id AND u.perfil IN ('gestor','master') AND u.ativo = 1) AS gestores,
         (SELECT COUNT(*) FROM viagens v WHERE v.empresa_id = e.id AND v.status <> 'cancelada') AS viagens
       FROM empresas e ORDER BY e.nome`).all();
     return json({ empresas: r.results, planos: PLANOS });
@@ -275,7 +282,7 @@ async function rotear(method, path, request, env) {
           (SELECT MAX(km_final) FROM viagens v WHERE v.veiculo_id = ve.id AND v.status <> 'cancelada') AS ultimo_km,
           (SELECT COUNT(*) FROM viagens v WHERE v.veiculo_id = ve.id AND v.status <> 'cancelada') AS viagens
         FROM veiculos ve JOIN usuarios u ON u.id = ve.usuario_id
-        WHERE ve.empresa_id = ? ORDER BY ve.ativo DESC, ve.placa`).bind(exigirEmpresa(c)).all();
+        WHERE ve.empresa_id = ? ${veMaster(c.u.perfil) ? '' : `AND u.perfil <> 'master'`} ORDER BY ve.ativo DESC, ve.placa`).bind(exigirEmpresa(c)).all();
       return json({ veiculos: r.results });
     }
     if (c.u.perfil === 'adm') return json({ veiculos: [] });
@@ -293,9 +300,10 @@ async function rotear(method, path, request, env) {
   }
   if ((m = path.match(/^\/veiculos\/(\d+)$/)) && method === 'PUT') {
     const c = await contexto(request, DB);
-    const ve = await DB.prepare('SELECT * FROM veiculos WHERE id = ?').bind(Number(m[1])).first();
+    const ve = await DB.prepare('SELECT ve.*, u.perfil AS dono_perfil FROM veiculos ve JOIN usuarios u ON u.id = ve.usuario_id WHERE ve.id = ?').bind(Number(m[1])).first();
     const dono = ve && ve.usuario_id === c.u.id;
-    const gestao = ve && ['gestor', 'adm'].includes(c.u.perfil) && (c.u.perfil === 'adm' || ve.empresa_id === c.u.empresa_id);
+    const gestao = ve && GESTAO.includes(c.u.perfil) && (c.u.perfil === 'adm' || ve.empresa_id === c.u.empresa_id)
+      && (c.u.perfil !== 'gestor' || ve.dono_perfil === 'colaborador');
     if (!dono && !gestao) throw erro(404, 'Veículo não encontrado.');
     const d = await corpo(request);
     const dados = d.placa !== undefined ? dadosVeiculo(d) : ve;
@@ -311,12 +319,12 @@ async function rotear(method, path, request, env) {
     const c = await contexto(request, DB);
     const emp = exigirEmpresa(c);
     await garantirMotivos(DB, emp);
-    const todos = url.searchParams.get('todos') && ['gestor', 'adm', 'financeiro'].includes(c.u.perfil);
+    const todos = url.searchParams.get('todos') && PAINEL.includes(c.u.perfil);
     const r = await DB.prepare(`SELECT * FROM motivos WHERE empresa_id = ? ${todos ? '' : 'AND ativo = 1'} ORDER BY ativo DESC, ordem, nome`).bind(emp).all();
     return json({ motivos: r.results });
   }
   if (method === 'POST' && path === '/motivos') {
-    const c = await contexto(request, DB, ['gestor', 'adm']);
+    const c = await contexto(request, DB, GESTAO);
     const emp = exigirEmpresa(c);
     const d = await corpo(request);
     const nome = texto(d.nome, 60).toUpperCase();
@@ -326,7 +334,7 @@ async function rotear(method, path, request, env) {
     return json({ ok: true });
   }
   if ((m = path.match(/^\/motivos\/(\d+)$/)) && method === 'PUT') {
-    const c = await contexto(request, DB, ['gestor', 'adm']);
+    const c = await contexto(request, DB, GESTAO);
     const emp = exigirEmpresa(c);
     const mo = await DB.prepare('SELECT * FROM motivos WHERE id = ? AND empresa_id = ?').bind(Number(m[1]), emp).first();
     if (!mo) throw erro(404, 'Motivo não encontrado.');
@@ -340,12 +348,12 @@ async function rotear(method, path, request, env) {
 
   // ===== valor do km da empresa =====
   if (method === 'GET' && path === '/config') {
-    const c = await contexto(request, DB, ['gestor', 'financeiro', 'adm']);
+    const c = await contexto(request, DB, PAINEL);
     const e = await DB.prepare('SELECT id, nome, plano, custo_km FROM empresas WHERE id = ?').bind(exigirEmpresa(c)).first();
     return json({ empresa: e });
   }
   if (method === 'PUT' && path === '/config') {
-    const c = await contexto(request, DB, ['gestor', 'adm']);
+    const c = await contexto(request, DB, GESTAO);
     const d = await corpo(request);
     const valor = valorDinheiro(d.valor_km);
     if (!(valor > 0)) throw erro(400, 'Informe um valor maior que zero.');
@@ -355,21 +363,21 @@ async function rotear(method, path, request, env) {
 
   // ===== usuários =====
   if (method === 'GET' && path === '/usuarios') {
-    const c = await contexto(request, DB, ['adm', 'gestor', 'financeiro']);
+    const c = await contexto(request, DB, PAINEL);
     const emp = exigirEmpresa(c);
     const perfis = perfisVisiveis(c.u.perfil);
     const r = await DB.prepare(`
       SELECT id, nome, login, perfil, cargo, telefone, uf, cidade, valor_km, ativo, trocar_senha, ultimo_acesso, criado_em,
         (SELECT COUNT(*) FROM viagens v WHERE v.usuario_id = usuarios.id AND v.status = 'andamento') AS em_viagem,
         (SELECT COUNT(*) FROM viagens v WHERE v.usuario_id = usuarios.id AND v.status = 'pendente') AS pendentes
-      FROM usuarios WHERE empresa_id = ? AND perfil IN (${perfis.map(() => '?').join(',')})
-      ORDER BY ativo DESC, CASE perfil WHEN 'gestor' THEN 1 WHEN 'financeiro' THEN 2 ELSE 3 END, nome`)
+      FROM usuarios WHERE empresa_id = ? AND excluido = 0 AND perfil IN (${perfis.map(() => '?').join(',')})
+      ORDER BY ativo DESC, CASE perfil WHEN 'master' THEN 0 WHEN 'gestor' THEN 1 WHEN 'financeiro' THEN 2 ELSE 3 END, nome`)
       .bind(emp, ...perfis).all();
     return json({ usuarios: r.results, limites: await planoDaEmpresa(DB, emp), podeGerenciar: perfisGerenciaveis(c.u.perfil) });
   }
 
   if (method === 'POST' && path === '/usuarios') {
-    const c = await contexto(request, DB, ['adm', 'gestor']);
+    const c = await contexto(request, DB, GESTAO);
     const emp = exigirEmpresa(c);
     const d = await corpo(request);
     const perfil = d.perfil || 'colaborador';
@@ -389,7 +397,7 @@ async function rotear(method, path, request, env) {
   }
 
   if ((m = path.match(/^\/usuarios\/(\d+)$/)) && method === 'PUT') {
-    const c = await contexto(request, DB, ['adm', 'gestor']);
+    const c = await contexto(request, DB, GESTAO);
     const emp = exigirEmpresa(c);
     const alvo = await DB.prepare('SELECT * FROM usuarios WHERE id = ? AND empresa_id = ?').bind(Number(m[1]), emp).first();
     if (!alvo || !perfisGerenciaveis(c.u.perfil).includes(alvo.perfil)) throw erro(404, 'Usuário não encontrado.');
@@ -400,21 +408,53 @@ async function rotear(method, path, request, env) {
     const telefone = d.telefone !== undefined ? (texto(d.telefone, 30) || null) : alvo.telefone;
     const { uf, cidade } = d.uf !== undefined || d.cidade !== undefined ? localDe(d) : alvo;
     const valorKm = d.valor_km !== undefined ? valorDinheiro(d.valor_km) : alvo.valor_km;
+    let perfilNovo = alvo.perfil;
+    if (d.perfil !== undefined && d.perfil !== alvo.perfil) {
+      if (!['master', 'adm'].includes(c.u.perfil)) throw erro(403, 'Só o usuário master pode mudar o perfil.');
+      if (!perfisGerenciaveis(c.u.perfil).includes(d.perfil)) throw erro(400, 'Perfil inválido.');
+      if (alvo.id === c.u.id) throw erro(400, 'Você não pode mudar o seu próprio perfil.');
+      if (alvo.ativo) await verificarLimite(DB, emp, d.perfil);
+      perfilNovo = d.perfil;
+    }
     let ativo = alvo.ativo;
     if (d.ativo !== undefined) {
       ativo = d.ativo ? 1 : 0;
-      if (ativo && !alvo.ativo) await verificarLimite(DB, emp, alvo.perfil);
+      if (ativo && !alvo.ativo) await verificarLimite(DB, emp, perfilNovo);
       if (!ativo && alvo.id === c.u.id) throw erro(400, 'Você não pode desativar a si mesmo.');
     }
-    const ops = [DB.prepare('UPDATE usuarios SET nome = ?, cargo = ?, telefone = ?, uf = ?, cidade = ?, valor_km = ?, ativo = ? WHERE id = ?')
-      .bind(nome, cargo, telefone, uf, cidade, valorKm, ativo, alvo.id)];
+    const ops = [DB.prepare('UPDATE usuarios SET nome = ?, cargo = ?, telefone = ?, uf = ?, cidade = ?, valor_km = ?, ativo = ?, perfil = ? WHERE id = ?')
+      .bind(nome, cargo, telefone, uf, cidade, valorKm, ativo, perfilNovo, alvo.id)];
     if (!ativo) ops.push(DB.prepare('DELETE FROM sessoes WHERE usuario_id = ?').bind(alvo.id));
     await DB.batch(ops);
     return json({ ok: true });
   }
 
+  if ((m = path.match(/^\/usuarios\/(\d+)$/)) && method === 'DELETE') {
+    const c = await contexto(request, DB, GESTAO);
+    const emp = exigirEmpresa(c);
+    const alvo = await DB.prepare('SELECT * FROM usuarios WHERE id = ? AND empresa_id = ? AND excluido = 0').bind(Number(m[1]), emp).first();
+    if (!alvo || !perfisGerenciaveis(c.u.perfil).includes(alvo.perfil)) throw erro(404, 'Usuário não encontrado.');
+    if (alvo.id === c.u.id) throw erro(400, 'Você não pode excluir a si mesmo.');
+    const tem = await DB.prepare('SELECT COUNT(*) AS n FROM viagens WHERE usuario_id = ?').bind(alvo.id).first();
+    if (tem.n === 0) {
+      // sem histórico: apaga de verdade (libera o login)
+      await DB.batch([
+        DB.prepare('DELETE FROM sessoes WHERE usuario_id = ?').bind(alvo.id),
+        DB.prepare('DELETE FROM veiculos WHERE usuario_id = ?').bind(alvo.id),
+        DB.prepare('DELETE FROM usuarios WHERE id = ?').bind(alvo.id),
+      ]);
+    } else {
+      // com viagens: some das listas, mas o histórico e os fechamentos continuam
+      await DB.batch([
+        DB.prepare('UPDATE usuarios SET excluido = 1, ativo = 0 WHERE id = ?').bind(alvo.id),
+        DB.prepare('DELETE FROM sessoes WHERE usuario_id = ?').bind(alvo.id),
+      ]);
+    }
+    return json({ ok: true });
+  }
+
   if ((m = path.match(/^\/usuarios\/(\d+)\/senha$/)) && method === 'POST') {
-    const c = await contexto(request, DB, ['adm', 'gestor']);
+    const c = await contexto(request, DB, GESTAO);
     const emp = exigirEmpresa(c);
     const alvo = await DB.prepare('SELECT * FROM usuarios WHERE id = ? AND empresa_id = ?').bind(Number(m[1]), emp).first();
     if (!alvo || !perfisGerenciaveis(c.u.perfil).includes(alvo.perfil)) throw erro(404, 'Usuário não encontrado.');
@@ -435,6 +475,7 @@ async function rotear(method, path, request, env) {
     if (c.u.perfil === 'colaborador' || (url.searchParams.get('minhas') && c.u.perfil !== 'adm')) { filtros.push('v.usuario_id = ?'); args.push(c.u.id); }
     else {
       filtros.push('v.empresa_id = ?'); args.push(exigirEmpresa(c));
+      if (!veMaster(c.u.perfil)) filtros.push(`u.perfil <> 'master'`);
       const usuario = Number(url.searchParams.get('usuario'));
       if (usuario) { filtros.push('v.usuario_id = ?'); args.push(usuario); }
     }
@@ -495,10 +536,10 @@ async function rotear(method, path, request, env) {
   }
 
   if ((m = path.match(/^\/viagens\/(\d+)\/cancelar$/)) && method === 'POST') {
-    const c = await contexto(request, DB, ['colaborador', 'gestor', 'financeiro', 'adm']);
+    const c = await contexto(request, DB, [...VIAJANTES, 'adm']);
     const id = Number(m[1]);
     let v = await DB.prepare(`SELECT * FROM viagens WHERE id = ? AND usuario_id = ? AND status = 'andamento'`).bind(id, c.u.id).first();
-    if (!v && !['gestor', 'adm'].includes(c.u.perfil)) throw erro(400, 'Só dá para cancelar uma viagem sua em andamento.');
+    if (!v && !GESTAO.includes(c.u.perfil)) throw erro(400, 'Só dá para cancelar uma viagem sua em andamento.');
     if (!v) {
       v = await DB.prepare(`SELECT * FROM viagens WHERE id = ? AND empresa_id = ? AND status IN ('andamento','pendente')`).bind(id, exigirEmpresa(c)).first();
       if (!v) throw erro(400, 'Só dá para cancelar viagens em andamento ou com pagamento pendente (sem fechamento).');
@@ -522,7 +563,7 @@ async function rotear(method, path, request, env) {
 
   // ===== fechamentos =====
   if (method === 'POST' && path === '/fechamentos') {
-    const c = await contexto(request, DB, ['gestor', 'adm']);
+    const c = await contexto(request, DB, GESTAO);
     const emp = exigirEmpresa(c);
     const d = await corpo(request);
     const ids = [...new Set((d.viagens || []).map(Number).filter(Boolean))];
@@ -570,16 +611,17 @@ async function rotear(method, path, request, env) {
   }
 
   if (method === 'GET' && path === '/fechamentos') {
-    const c = await contexto(request, DB, ['gestor', 'financeiro', 'adm']);
+    const c = await contexto(request, DB, PAINEL);
     const emp = exigirEmpresa(c);
     const filtros = ['f.empresa_id = ?'], args = [emp];
+    if (!veMaster(c.u.perfil)) filtros.push(`u.perfil <> 'master'`);
     const status = url.searchParams.get('status');
     if (['fechado', 'pago', 'cancelado'].includes(status)) { filtros.push('f.status = ?'); args.push(status); }
     else filtros.push(`f.status <> 'cancelado'`);
     const usuario = Number(url.searchParams.get('usuario'));
     if (usuario) { filtros.push('f.usuario_id = ?'); args.push(usuario); }
     const r = await DB.prepare(`
-      SELECT f.*, u.nome AS colaborador, cp.nome AS criado_por_nome, pp.nome AS pago_por_nome
+      SELECT f.*, u.nome AS colaborador, cp.nome AS criado_por_nome, cp.perfil AS criado_por_perfil, pp.nome AS pago_por_nome, pp.perfil AS pago_por_perfil
         FROM fechamentos f
         JOIN usuarios u ON u.id = f.usuario_id
         LEFT JOIN usuarios cp ON cp.id = f.criado_por
@@ -589,22 +631,22 @@ async function rotear(method, path, request, env) {
   }
 
   if ((m = path.match(/^\/fechamentos\/(\d+)$/)) && method === 'GET') {
-    const c = await contexto(request, DB, ['gestor', 'financeiro', 'adm']);
+    const c = await contexto(request, DB, PAINEL);
     const emp = exigirEmpresa(c);
     const f = await DB.prepare(`
-      SELECT f.*, u.nome AS colaborador, u.cargo, e.nome AS empresa, cp.nome AS criado_por_nome, cp.perfil AS criado_por_perfil,
+      SELECT f.*, u.nome AS colaborador, u.perfil AS colaborador_perfil, u.cargo, e.nome AS empresa, cp.nome AS criado_por_nome, cp.perfil AS criado_por_perfil,
              pp.nome AS pago_por_nome, pp.perfil AS pago_por_perfil
         FROM fechamentos f JOIN usuarios u ON u.id = f.usuario_id JOIN empresas e ON e.id = f.empresa_id
         LEFT JOIN usuarios cp ON cp.id = f.criado_por LEFT JOIN usuarios pp ON pp.id = f.pago_por
        WHERE f.id = ? AND f.empresa_id = ?`).bind(Number(m[1]), emp).first();
-    if (!f) throw erro(404, 'Fechamento não encontrado.');
+    if (!f || (!veMaster(c.u.perfil) && f.colaborador_perfil === 'master')) throw erro(404, 'Fechamento não encontrado.');
     const v = await DB.prepare(`${SQL_VIAGEM} WHERE v.fechamento_id = ? ORDER BY v.inicio`).bind(f.id).all();
     return json({ fechamento: esconderAdm(f, c.u.perfil), viagens: v.results });
   }
 
   if ((m = path.match(/^\/fechamentos\/(\d+)\/(pagar|desfazer-pagamento|cancelar)$/)) && method === 'POST') {
     const acao = m[2];
-    const permitidos = acao === 'cancelar' ? ['gestor', 'adm'] : ['financeiro', 'adm'];
+    const permitidos = acao === 'cancelar' ? GESTAO : PAGAMENTO;
     const c = await contexto(request, DB, permitidos);
     const emp = exigirEmpresa(c);
     const f = await DB.prepare('SELECT * FROM fechamentos WHERE id = ? AND empresa_id = ?').bind(Number(m[1]), emp).first();
@@ -687,16 +729,20 @@ function esconderAdm(f, perfil) {
   const r = { ...f };
   if (r.criado_por_perfil === 'adm') r.criado_por_nome = 'Sistema';
   if (r.pago_por_perfil === 'adm') r.pago_por_nome = 'Sistema';
-  delete r.criado_por_perfil; delete r.pago_por_perfil;
+  if (perfil !== 'master') {
+    if (r.criado_por_perfil === 'master') r.criado_por_nome = 'Gestão';
+    if (r.pago_por_perfil === 'master') r.pago_por_nome = 'Gestão';
+  }
+  delete r.criado_por_perfil; delete r.pago_por_perfil; delete r.colaborador_perfil;
   return r;
 }
 
 async function verificarLimite(DB, emp, perfil) {
   const limites = await planoDaEmpresa(DB, emp);
   if (perfil === 'colaborador' || perfil === 'gestor') {
-    const r = await DB.prepare(`SELECT COUNT(*) AS n FROM usuarios WHERE empresa_id = ? AND perfil = ? AND ativo = 1`).bind(emp, perfil).first();
+    const r = await DB.prepare(`SELECT COUNT(*) AS n FROM usuarios WHERE empresa_id = ? AND perfil = ? AND ativo = 1 AND excluido = 0`).bind(emp, perfil).first();
     const lim = perfil === 'colaborador' ? limites.colaboradores : limites.gestores;
-    if (r.n >= lim) throw erro(400, `O plano permite ${lim} ${perfil === 'colaborador' ? 'motoristas' : 'gestores'} ativos. Desative alguém ou mude de plano.`);
+    if (r.n >= lim) throw erro(400, `O plano permite ${lim} ${perfil === 'colaborador' ? 'prestadores' : 'gestores'} ativos. Desative alguém ou mude de plano.`);
   }
 }
 

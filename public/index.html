@@ -4,13 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f2a44">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="LogKm">
 <title>LogKm · Controle de km rodados</title>
-<link rel="stylesheet" href="/app.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/app.css?v=2">
 </head>
 <body>
 <header class="topo">
-  <div class="marca">Log<span>Km</span></div>
+  <a href="#" class="marca" id="marca" aria-label="LogKm - tela inicial">
+    <img src="/logo.svg" alt="" width="34" height="34">
+    <span>Log<b>Km</b></span>
+  </a>
   <div id="topoUsuario" class="topo-usuario oculto">
+    <select id="seletorEmpresa" class="oculto" aria-label="Empresa"></select>
     <span id="topoNome"></span>
     <button class="btn-link" id="btnSair">Sair</button>
   </div>
@@ -22,6 +34,6 @@
 
 <div id="aviso" class="aviso oculto"></div>
 
-<script src="/app.js"></script>
+<script src="/app.js?v=2"></script>
 </body>
 </html>
