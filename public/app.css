@@ -208,3 +208,8 @@ input[type=date], input[type=datetime-local] { -webkit-appearance: none; appeara
 
 .botao-grande.veiculos { background: #fff; color: var(--azul); border: 1px solid var(--borda); width: 100%; flex-direction: row; justify-content: center; padding: 14px; font-size: 16px; margin-bottom: 12px; }
 .botao-grande.veiculos .ico { font-size: 24px; }
+
+.lista-perm { display: grid; gap: 6px; margin-top: 8px; }
+.perm { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; font-weight: 500; color: var(--texto); margin: 0; padding: 10px; border: 1px solid var(--borda); border-radius: 10px; cursor: pointer; }
+.perm input { margin-top: 2px; flex: none; }
+.perm small { color: var(--suave); }

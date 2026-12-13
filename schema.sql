@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS usuarios (
   valor_km      REAL NOT NULL DEFAULT 0,
   ativo         INTEGER NOT NULL DEFAULT 1,
   excluido      INTEGER NOT NULL DEFAULT 0,
+  permissoes    TEXT,
   trocar_senha  INTEGER NOT NULL DEFAULT 0,
   ultimo_acesso TEXT,
   criado_em     TEXT NOT NULL DEFAULT (datetime('now'))
@@ -56,6 +57,7 @@ CREATE TABLE IF NOT EXISTS veiculos (
   ano        INTEGER,
   placa      TEXT NOT NULL,
   ativo      INTEGER NOT NULL DEFAULT 1,
+  excluido   INTEGER NOT NULL DEFAULT 0,
   criado_em  TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE (usuario_id, placa)
 );
@@ -105,7 +107,10 @@ CREATE TABLE IF NOT EXISTS viagens (
   foto_fim      TEXT,
   fechamento_id INTEGER REFERENCES fechamentos(id),
   criado_em     TEXT NOT NULL DEFAULT (datetime('now')),
-  cancelada_em  TEXT
+  cancelada_em  TEXT,
+  excluida      INTEGER NOT NULL DEFAULT 0,
+  excluida_por  INTEGER,
+  excluida_em   TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_viagens_empresa ON viagens(empresa_id, inicio);
 CREATE INDEX IF NOT EXISTS idx_viagens_usuario ON viagens(usuario_id, status);

@@ -405,7 +405,7 @@ async function telaInicioMotorista() {
       <button class="botao-grande minhas" id="btnMinhas"><span class="ico">📋</span>Minhas viagens</button>
     </div>
     <button class="botao-grande veiculos" id="btnVeiculos"><span class="ico">🚙</span>Meus veículos${dados.veiculos.length ? ` · ${dados.veiculos.length}` : ' · cadastre o seu'}</button>
-    ${eu.perfil !== 'colaborador' ? `<button class="botao-grande gestao" id="btnGestao"><span class="ico">📊</span>Gestão · viagens, fechamentos e usuários</button>` : ''}
+    ${pode.painel() ? `<button class="botao-grande gestao" id="btnGestao"><span class="ico">📊</span>Gestão · viagens, fechamentos e usuários</button>` : ''}
     <div style="text-align:center"><button class="btn-link escuro" onclick="telaTrocarSenha(false)">Trocar minha senha</button></div>`;
   document.getElementById('btnNova').onclick = () => v ? aviso('Finalize a viagem em andamento primeiro.', true) : telaNovaViagem();
   document.getElementById('btnMinhas').onclick = telaMinhasViagens;
@@ -595,6 +595,7 @@ async function telaMeusVeiculos() {
         <div class="acoes" style="margin-top:8px">
           <button class="btn cinza peq" data-editar="${v.id}">Editar</button>
           <button class="btn ${v.ativo ? 'cinza' : 'verde'} peq" data-ativo="${v.id}" data-valor="${v.ativo ? 0 : 1}">${v.ativo ? 'Desativar' : 'Ativar'}</button>
+          <button class="btn vermelho peq" data-excluirv="${v.id}">Excluir</button>
         </div>
       </div>`).join('')}</div>` : '<p class="sub">Você ainda não cadastrou nenhum veículo.</p>'}
   </div>
@@ -615,10 +616,21 @@ async function telaMeusVeiculos() {
     try { await api(`/veiculos/${b.dataset.ativo}`, { method: 'PUT', body: { ativo: b.dataset.valor === '1' } }); telaMeusVeiculos(); }
     catch (e) { aviso(e.message, true); }
   });
+  app.querySelectorAll('[data-excluirv]').forEach(b => b.onclick = () => excluirVeiculo(vs.find(x => x.id === Number(b.dataset.excluirv)), telaMeusVeiculos));
   app.querySelectorAll('[data-editar]').forEach(b => b.onclick = () => {
     const v = vs.find(x => x.id === Number(b.dataset.editar));
     modal(`<h2>Editar veículo</h2>${formVeiculo(v)}`, { acao: async d => { await api(`/veiculos/${v.id}`, { method: 'PUT', body: d }); aviso('Veículo salvo.'); telaMeusVeiculos(); } });
   });
+}
+
+async function excluirVeiculo(v, depois) {
+  if (!confirm(`Excluir o veículo ${v.placa} (${v.marca} ${v.modelo})?\n\nTodas as viagens deste veículo também serão excluídas.\nViagens que já estão em fechamento impedem a exclusão.`)) return;
+  try {
+    await api(`/veiculos/${v.id}`, { method: 'DELETE' });
+    aviso('Veículo e viagens excluídos.');
+    try { estadoMotorista = await api('/viagens/andamento'); } catch {}
+    depois();
+  } catch (e) { aviso(e.message, true); }
 }
 
 async function abaVeiculos() {
@@ -626,7 +638,7 @@ async function abaVeiculos() {
   alvo.innerHTML = '<div class="carregando">Carregando…</div>';
   let vs;
   try { vs = (await api('/veiculos?todos=1')).veiculos; } catch (e) { alvo.innerHTML = `<div class="vazio">${esc(e.message)}</div>`; return; }
-  const gerencia = pode.fechar();
+  const gerencia = pode.veiculos();
   alvo.innerHTML = `
   <div class="cartao">
     <h2>Veículos cadastrados</h2>
@@ -636,11 +648,13 @@ async function abaVeiculos() {
       <tbody>${vs.map(v => `<tr class="${v.ativo ? '' : 'inativo'}">
         <td><b>${esc(v.placa)}</b></td><td>${esc(v.marca)} ${esc(v.modelo)}${v.ano ? ' ' + v.ano : ''}</td><td>${esc(v.dono)}</td>
         <td class="num">${v.viagens}</td><td class="num">${km(v.ultimo_km)}</td>
-        <td>${v.ativo ? '<span class="selo ok">Ativo</span>' : '<span class="selo off">Inativo</span>'}</td>
-        <td>${gerencia ? `<div class="acoes"><button class="btn cinza peq" data-editar="${v.id}">Editar</button>
-          <button class="btn ${v.ativo ? 'vermelho' : 'verde'} peq" data-ativo="${v.id}" data-valor="${v.ativo ? 0 : 1}">${v.ativo ? 'Desativar' : 'Ativar'}</button></div>` : ''}</td>
+        <td>${v.excluido ? '<span class="selo off" style="background:#fde8e6;color:#c0392b">Excluído</span>' : v.ativo ? '<span class="selo ok">Ativo</span>' : '<span class="selo off">Inativo</span>'}</td>
+        <td>${gerencia && !v.excluido ? `<div class="acoes"><button class="btn cinza peq" data-editar="${v.id}">Editar</button>
+          <button class="btn cinza peq" data-ativo="${v.id}" data-valor="${v.ativo ? 0 : 1}">${v.ativo ? 'Desativar' : 'Ativar'}</button>
+          <button class="btn vermelho peq" data-excluirv="${v.id}">Excluir</button></div>` : ''}</td>
       </tr>`).join('')}</tbody></table></div>` : '<div class="vazio">Nenhum veículo cadastrado ainda.</div>'}
   </div>`;
+  alvo.querySelectorAll('[data-excluirv]').forEach(b => b.onclick = () => excluirVeiculo(vs.find(x => x.id === Number(b.dataset.excluirv)), abaVeiculos));
   alvo.querySelectorAll('[data-ativo]').forEach(b => b.onclick = async () => {
     try { await api(`/veiculos/${b.dataset.ativo}`, { method: 'PUT', body: { ativo: b.dataset.valor === '1' } }); abaVeiculos(); }
     catch (e) { aviso(e.message, true); }
@@ -656,10 +670,13 @@ async function abaVeiculos() {
 // =====================================================
 let abaPainel = null;
 const pode = {
-  fechar: () => ['master', 'gestor', 'adm'].includes(eu.perfil),
-  pagar: () => ['master', 'financeiro', 'adm'].includes(eu.perfil),
-  usuarios: () => ['master', 'gestor', 'adm'].includes(eu.perfil),
-  cancelarViagem: () => ['master', 'gestor', 'adm'].includes(eu.perfil),
+  painel: () => !!eu.permissoes?.painel,
+  fechar: () => !!eu.permissoes?.fechamento,
+  pagar: () => !!eu.permissoes?.pagamento,
+  cancelarViagem: () => !!eu.permissoes?.cancelar_viagem,
+  valorKm: () => !!eu.permissoes?.valor_km,
+  motivos: () => !!eu.permissoes?.motivos,
+  veiculos: () => !!eu.permissoes?.veiculos,
   mudarPerfil: () => ['master', 'adm'].includes(eu.perfil),
 };
 
@@ -668,7 +685,8 @@ function telaPainel() {
   const abas = [
     ['viagens', 'Viagens'], ['fechamentos', 'Fechamentos'],
     ['usuarios', 'Usuários'], ['veiculos', 'Veículos'],
-    ...(pode.fechar() ? [['valorkm', 'Valor do km'], ['motivos', 'Motivos']] : []),
+    ...(pode.valorKm() ? [['valorkm', 'Valor do km']] : []),
+    ...(pode.motivos() ? [['motivos', 'Motivos']] : []),
     ...(eu.perfil === 'adm' ? [['empresas', 'Empresas']] : []),
     ['conta', 'Minha conta'],
   ];
@@ -743,10 +761,11 @@ async function carregarViagensPainel() {
     viagensPainel = (await api('/viagens?' + q)).viagens;
   } catch (e) { lista.innerHTML = `<div class="vazio">${esc(e.message)}</div>`; return; }
   const v = viagensPainel;
-  const soma = (st, campo) => v.filter(x => st.includes(x.status)).reduce((s, x) => s + (x[campo] || 0), 0);
+  const ativas = v.filter(x => !x.excluida);
+  const soma = (st, campo) => ativas.filter(x => st.includes(x.status)).reduce((s, x) => s + (x[campo] || 0), 0);
   const kmTotal = soma(['pendente', 'fechada', 'paga'], 'km_rodado');
-  const pendenteValor = v.filter(x => x.status === 'pendente').reduce((s, x) => s + (x.km_rodado || 0) * (x.valor_km_atual || 0), 0);
-  const marcavel = x => pode.fechar() && x.status === 'pendente';
+  const pendenteValor = ativas.filter(x => x.status === 'pendente').reduce((s, x) => s + (x.km_rodado || 0) * (x.valor_km_atual || 0), 0);
+  const marcavel = x => pode.fechar() && x.status === 'pendente' && !x.excluida;
   lista.innerHTML = `
   <div class="cartao">
     <div class="resumo">
@@ -774,8 +793,9 @@ async function carregarViagensPainel() {
           <td class="num"><b>${km(x.km_rodado)}</b>${fotoLinks(x) ? `<br><small>${fotoLinks(x)}</small>` : ''}</td>
           <td class="num">${x.valor != null ? reais(x.valor) : (x.status === 'pendente' && x.valor_km_atual ? `<span style="color:var(--suave)">≈ ${reais(x.km_rodado * x.valor_km_atual)}</span>` : '—')}</td>
           <td class="obs">${x.observacao ? esc(x.observacao) : '<span style="color:var(--suave)">—</span>'}</td>
-          <td>${selo(STATUS, x.status)}${x.fechamento_numero ? `<br><small>Fech. nº ${x.fechamento_numero}</small>` : ''}</td>
-          <td>${pode.cancelarViagem() && ['andamento', 'pendente'].includes(x.status) ? `<button class="btn cinza peq" data-cancelar="${x.id}">Cancelar</button>` : ''}</td>
+          <td>${x.excluida ? '<span class="selo off" style="background:#fde8e6;color:#c0392b">Excluída</span><br>' : ''}${selo(STATUS, x.status)}${x.fechamento_numero ? `<br><small>Fech. nº ${x.fechamento_numero}</small>` : ''}</td>
+          <td><div class="acoes">${!x.excluida && pode.cancelarViagem() && ['andamento', 'pendente'].includes(x.status) ? `<button class="btn cinza peq" data-cancelar="${x.id}">Cancelar</button>` : ''}
+            ${!x.excluida && pode.cancelarViagem() && !['fechada', 'paga'].includes(x.status) ? `<button class="btn vermelho peq" data-excluirvi="${x.id}">Excluir</button>` : ''}</div></td>
         </tr>`).join('')}
       </tbody></table></div>` : '<div class="vazio">Nenhuma viagem neste filtro.</div>'}
   </div>`;
@@ -786,6 +806,11 @@ async function carregarViagensPainel() {
   });
   const todas = document.getElementById('marcarTodas');
   if (todas) todas.onchange = () => lista.querySelectorAll('[data-marcar]').forEach(cb => { cb.checked = todas.checked; cb.onchange(); });
+  lista.querySelectorAll('[data-excluirvi]').forEach(b => b.onclick = async () => {
+    if (!confirm('Excluir esta viagem? Ela some das listas e dos relatórios.')) return;
+    try { await api(`/viagens/${b.dataset.excluirvi}`, { method: 'DELETE' }); aviso('Viagem excluída.'); carregarViagensPainel(); }
+    catch (e) { aviso(e.message, true); }
+  });
   lista.querySelectorAll('[data-cancelar]').forEach(b => b.onclick = async () => {
     if (!confirm('Cancelar esta viagem? Ela não entra em fechamento.')) return;
     try { await api(`/viagens/${b.dataset.cancelar}/cancelar`, { method: 'POST' }); aviso('Viagem cancelada.'); carregarViagensPainel(); }
@@ -996,12 +1021,14 @@ async function abaUsuarios() {
           <td>${esc(c.login)}</td>
           <td>${PERFIS[c.perfil]}</td>
           <td>${c.cidade ? `${esc(c.cidade)}/${esc(c.uf)}` : '—'}</td>
-          <td>${c.ativo ? '<span class="selo ok">Ativo</span>' : '<span class="selo off">Inativo</span>'}
+          <td>${c.excluido ? '<span class="selo off" style="background:#fde8e6;color:#c0392b">Excluído</span>' : c.ativo ? '<span class="selo ok">Ativo</span>' : '<span class="selo off">Inativo</span>'}
+            ${c.personalizado ? '<br><span class="selo roxo">Permissões personalizadas</span>' : ''}
             ${c.ativo && c.trocar_senha ? '<br><span class="selo alerta">Senha provisória</span>' : ''}
             ${c.em_viagem ? '<br><span class="selo info">Em viagem</span>' : ''}
             ${c.pendentes ? `<br><small>${c.pendentes} pendente${c.pendentes > 1 ? 's' : ''}</small>` : ''}</td>
           <td>${c.ultimo_acesso ? dataHora(c.ultimo_acesso) : 'Nunca entrou'}</td>
-          <td>${gerencia.includes(c.perfil) ? `<div class="acoes">
+          <td>${!c.excluido && gerencia.includes(c.perfil) ? `<div class="acoes">
+            ${dados.podePermissoes && c.perfil !== 'master' ? `<button class="btn peq" data-perm="${c.id}">Editar permissões</button>` : ''}
             <button class="btn cinza peq" data-editar="${c.id}">Editar</button>
             <button class="btn cinza peq" data-senha="${c.id}">Nova senha</button>
             ${c.id !== eu.id ? `<button class="btn ${c.ativo ? 'cinza' : 'verde'} peq" data-ativo="${c.id}" data-valor="${c.ativo ? 0 : 1}">${c.ativo ? 'Desativar' : 'Ativar'}</button>
@@ -1025,9 +1052,27 @@ async function abaUsuarios() {
     try { await api(`/usuarios/${c.id}`, { method: 'PUT', body: { ativo: ativar } }); aviso(ativar ? 'Ativado.' : 'Desativado.'); abaUsuarios(); }
     catch (e) { aviso(e.message, true); }
   });
+  alvo.querySelectorAll('[data-perm]').forEach(b => b.onclick = () => {
+    const c = porId(b.dataset.perm);
+    const cat = dados.catalogo, padrao = dados.padroes[c.perfil];
+    const { fundo } = modal(`<h2>Permissões de ${esc(c.nome)}</h2>
+      <p class="sub">Perfil <b>${PERFIS[c.perfil]}</b>. Marque o que esta pessoa pode fazer. O que estiver diferente do padrão do perfil fica marcado como <i>personalizado</i>.</p>
+      <div class="lista-perm">${Object.entries(cat).map(([k, t]) => `
+        <label class="perm"><input type="checkbox" name="${k}" ${c.permissoes[k] ? 'checked' : ''}>
+          <span>${esc(t)}${padrao[k] ? ' <small>(padrão do perfil)</small>' : ''}</span></label>`).join('')}
+      </div>
+      <button type="button" class="btn cinza peq" data-padrao style="margin-top:10px">Voltar ao padrão do perfil</button>`,
+      { botao: 'Salvar permissões', acao: async () => {
+        const perms = {};
+        fundo.querySelectorAll('.perm input').forEach(i => perms[i.name] = i.checked);
+        await api(`/usuarios/${c.id}/permissoes`, { method: 'PUT', body: { permissoes: perms } });
+        aviso('Permissões salvas. Valem no próximo acesso dessa pessoa.'); abaUsuarios();
+      } });
+    fundo.querySelector('[data-padrao]').onclick = () => fundo.querySelectorAll('.perm input').forEach(i => i.checked = !!padrao[i.name]);
+  });
   alvo.querySelectorAll('[data-excluir]').forEach(b => b.onclick = async () => {
     const c = porId(b.dataset.excluir);
-    if (!confirm(`Excluir ${c.nome} (${c.login})?\n\nSe ele já tiver viagens, o histórico e os fechamentos continuam guardados, mas ele some da lista e não consegue mais entrar.`)) return;
+    if (!confirm(`Excluir ${c.nome} (${c.login})?\n\nEle some da lista e não consegue mais entrar. O histórico de viagens e os fechamentos ficam guardados.`)) return;
     try { await api(`/usuarios/${c.id}`, { method: 'DELETE' }); aviso('Usuário excluído.'); abaUsuarios(); }
     catch (e) { aviso(e.message, true); }
   });
