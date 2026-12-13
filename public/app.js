@@ -454,12 +454,6 @@ async function telaNovaViagem() {
     </select>
     <label id="rotObs">Observação / justificativa (opcional)</label>
     <textarea name="observacao" id="campoObs" rows="2" maxlength="1000" placeholder="qualquer informação sobre a viagem"></textarea>
-    <label>Sistema</label>
-    <select name="sistema">
-      <option value="proprio">LogKm (uso geral)</option>
-      <option value="agrovelix">AgroVelix</option>
-      <option value="logbio">LogBio+</option>
-    </select>
     <button class="btn verde cheio" type="submit">▶ Iniciar viagem</button>
     <button class="btn cinza cheio" type="button" onclick="irInicio()">Voltar</button>
     <div class="erro-form"></div>
@@ -486,7 +480,7 @@ async function telaNovaViagem() {
     if (exige() && (d.observacao || '').trim().length < 5) throw new Error('Para "OUTROS", escreva a observação (mínimo 5 caracteres).');
     if (ultimo != null && kmIni < ultimo &&
       !confirm(`O km inicial (${km(kmIni)}) é menor que o último km registrado neste veículo (${km(ultimo)}).\n\nConfira o hodômetro. Continuar mesmo assim?`)) return;
-    await api('/viagens', { body: { inicio: localParaISO(d.inicio), km_inicial: d.km, destino: d.destino, motivo_id: d.motivo_id, veiculo_id: d.veiculo_id, observacao: d.observacao, sistema: d.sistema, foto: d.foto } });
+    await api('/viagens', { body: { inicio: localParaISO(d.inicio), km_inicial: d.km, destino: d.destino, motivo_id: d.motivo_id, veiculo_id: d.veiculo_id, observacao: d.observacao, foto: d.foto } });
     aviso('Viagem iniciada. Boa viagem!');
     telaInicioMotorista();
   }); };
