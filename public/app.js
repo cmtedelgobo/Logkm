@@ -54,17 +54,6 @@ async function enviarForm(form, acao) {
   finally { btn.disabled = false; }
 }
 
-function pegarGPS() {
-  return new Promise(resolve => {
-    if (!navigator.geolocation) return resolve({ erro: 'Este aparelho não tem GPS disponível.' });
-    navigator.geolocation.getCurrentPosition(
-      p => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, precisao: Math.round(p.coords.accuracy) }),
-      e => resolve({ erro: e.code === 1 ? 'Permissão de localização negada.' : 'Não foi possível obter a localização.' }),
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
-    );
-  });
-}
-
 // ---------- início ----------
 async function iniciar() {
   document.getElementById('topoUsuario').classList.add('oculto');
@@ -320,14 +309,9 @@ async function abaViagens() {
   carregar();
 }
 
-function linkMapa(lat, lng) {
-  if (lat == null || lng == null) return '<span class="selo alerta">sem GPS</span>';
-  return `<a href="https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=16/${lat}/${lng}" target="_blank" rel="noopener">mapa</a>`;
-}
-
 function tabelaViagens(viagens, mostrarNome) {
   return `<div class="rolar"><table class="tabela">
-    <thead><tr>${mostrarNome ? '<th>Colaborador</th>' : ''}<th>Saída</th><th>Chegada</th><th>Km inicial</th><th>Km final</th><th>Rodado</th><th>Sistema</th><th>Finalidade</th><th>GPS</th></tr></thead>
+    <thead><tr>${mostrarNome ? '<th>Colaborador</th>' : ''}<th>Saída</th><th>Chegada</th><th>Km inicial</th><th>Km final</th><th>Rodado</th><th>Sistema</th><th>Finalidade</th></tr></thead>
     <tbody>${viagens.map(v => `
       <tr>
         ${mostrarNome ? `<td><b>${esc(v.colaborador)}</b></td>` : ''}
@@ -338,7 +322,6 @@ function tabelaViagens(viagens, mostrarNome) {
         <td><b>${km(v.km_rodado)}</b></td>
         <td>${esc(DESTINOS[v.destino] || v.destino)}</td>
         <td>${esc(v.finalidade || '')}</td>
-        <td>${linkMapa(v.lat_ini, v.lng_ini)}${v.status === 'fechada' ? ' → ' + linkMapa(v.lat_fim, v.lng_fim) : ''}</td>
       </tr>`).join('')}
     </tbody></table></div>`;
 }
@@ -369,7 +352,6 @@ async function telaColaborador() {
       <small>Km inicial</small><div class="km-grande">${km(aberta.km_inicial)}</div>
       <label>Km final no painel</label>
       <input name="km" inputmode="decimal" required placeholder="ex.: ${Math.round(aberta.km_inicial) + 50}">
-      <div class="gps" id="gps">A localização será registrada ao fechar.</div>
       <button class="btn vermelho cheio" type="submit">Fechar viagem</button>
       <div class="erro-form"></div>
     </form>` : `
@@ -386,7 +368,6 @@ async function telaColaborador() {
       </select>
       <label>Finalidade da viagem</label>
       <textarea name="finalidade" rows="2" required placeholder="ex.: visita ao cliente X, entrega em Y"></textarea>
-      <div class="gps" id="gps">A localização será registrada ao abrir.</div>
       <button class="btn verde cheio" type="submit">Abrir viagem</button>
       <div class="erro-form"></div>
     </form>`;
@@ -401,20 +382,11 @@ async function telaColaborador() {
 
   const f = document.getElementById('fViagem');
   f.onsubmit = ev => { ev.preventDefault(); enviarForm(f, async d => {
-    const gpsEl = document.getElementById('gps');
-    gpsEl.className = 'gps'; gpsEl.textContent = 'Obtendo localização…';
-    const g = await pegarGPS();
-    if (g.erro) {
-      gpsEl.className = 'gps erro'; gpsEl.textContent = g.erro;
-      if (!confirmar(g.erro + '\n\nContinuar sem localização? O gestor vai ver a viagem marcada como "sem GPS".')) return;
-    } else {
-      gpsEl.className = 'gps ok'; gpsEl.textContent = `Localização registrada (precisão ~${g.precisao} m).`;
-    }
     if (aberta) {
-      await api(`/viagens/${aberta.id}/fechar`, { body: { km_final: d.km, lat: g.lat, lng: g.lng } });
+      await api(`/viagens/${aberta.id}/fechar`, { body: { km_final: d.km } });
       aviso('Viagem fechada.');
     } else {
-      await api('/viagens/abrir', { body: { km_inicial: d.km, destino: d.destino, finalidade: d.finalidade, lat: g.lat, lng: g.lng } });
+      await api('/viagens/abrir', { body: { km_inicial: d.km, destino: d.destino, finalidade: d.finalidade } });
       aviso('Viagem aberta. Boa viagem!');
     }
     telaColaborador();
